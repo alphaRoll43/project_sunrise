@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>동해안 바다 일출 시뮬레이터</title>
+  <!-- D3.js (첫 화면: 심플한 전국 일러스트 지도용) -->
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <!-- Leaflet.js (상세 화면: 실제 위성지도용) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #e6f0f7;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #top-bar {
+      position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+      z-index: 1000; text-align: center;
+      background: rgba(255, 255, 255, 0.92);
+      padding: 12px 28px; border-radius: 999px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.12);
+    }
+    #top-bar h1 { font-size: 18px; color: #1e293b; }
+    #top-bar p { font-size: 13px; color: #64748b; margin-top: 2px; }
+
+    #back-btn {
+      display: none;
+      position: absolute; top: 24px; left: 24px; z-index: 1000;
+      padding: 10px 18px;
+      background: #1e293b; color: #fff;
+      border: none; border-radius: 8px;
+      font-size: 13px; cursor: pointer;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+    }
+    #back-btn:hover { background: #334155; }
+
+    #tooltip {
+      position: absolute; pointer-events: none; z-index: 2000;
+      background: rgba(15, 23, 42, 0.9); color: #fff;
+      padding: 6px 12px; border-radius: 6px;
+      font-size: 13px; font-weight: 600;
+      display: none;
+    }
+
+    /* 1. 첫 화면 SVG */
+    #map-svg { width: 100vw; height: 100vh; }
+
+    .municipality {
+      fill: #cbd5e1;
+      stroke: #e6f0f7;
+      stroke-width: 0.6;
+      transition: fill 0.15s ease;
+    }
+    .east-coast {
+      fill: #93c5fd;
+      cursor: pointer;
+    }
+    .east-coast.hovered {
+      fill: #2563eb;
+    }
+
+    /* 오른쪽 지역 선택 버튼 패널 */
+    #region-panel {
+      display: none;
+      position: absolute; right: 28px; top: 50%; transform: translateY(-50%);
+      z-index: 1000;
+      background: rgba(255, 255, 255, 0.92);
+      padding: 16px; border-radius: 16px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.12);
+      width: 210px;
+      max-height: 82vh;
+      overflow-y: auto;
+    }
+    #region-panel h2 {
+      font-size: 13px; color: #64748b; margin-bottom: 10px;
+      text-align: center; letter-spacing: -0.3px;
+    }
+    .region-btn {
+      display: block; width: 100%;
+      padding: 9px 12px; margin-bottom: 6px;
+      border: 1px solid #cbd5e1; border-radius: 8px;
+      background: #f8fafc; color: #1e293b;
+      font-size: 13px; font-weight: 600;
+      cursor: pointer; text-align: center;
+      transition: all 0.15s ease;
+    }
+    .region-btn:last-child { margin-bottom: 0; }
+    .region-btn:hover,
+    .region-btn.hovered {
+      background: #2563eb; color: #fff; border-color: #2563eb;
+      transform: translateX(-2px);
+    }
+
+    /* 2. 상세 화면 실제 위성지도 */
+    #leaflet-map {
+      display: none;
+      width: 100vw; height: 100vh;
+      position: absolute; top: 0; left: 0;
+      z-index: 1;
+    }
+
+    /* 하단 날짜 컨트롤 패널 */
+    #slider-panel {
+      display: none;
+      position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%);
+      z-index: 1000;
+      background: rgba(255, 255, 255, 0.95);
+      padding: 14px 24px; border-radius: 16px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+      width: 400px; text-align: center;
+    }
+    .date-row {
+      display: flex; align-items: center; justify-content: center;
+      gap: 6px; margin-bottom: 6px;
+    }
+    .date-select {
+      padding: 4px 8px; border: 1px solid #cbd5e1; border-radius: 6px;
+      font-size: 14px; font-weight: 700; color: #1e293b;
+      background: #fff; cursor: pointer;
+    }
+    #azimuth-display {
+      font-size: 13px; font-weight: 600; color: #475569; margin-left: 6px;
+    }
+    #dateSlider { width: 100%; margin: 8px 0; cursor: pointer; }
+    .bottom-meta {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 12px; color: #475569; margin-top: 4px;
+    }
+    .legend { display: flex; gap: 12px; }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+    .toggle-ray {
+      display: flex; align-items: center; gap: 4px; cursor: pointer;
+      font-weight: 600; color: #1e293b;
+    }
+    /* 해수욕장 이름표(라벨) 스타일 */
+  .beach-label {
+    background: rgba(15, 23, 42, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    border-radius: 6px;
+    color: #f8fafc;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 6px;
+    white-space: nowrap;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  }
+  .beach-label::before {
+    display: none; /* 기본 말풍선 꼬리 숨기기 */
+  }
+  </style>
+</head>
+<body>
+
+  <button id="back-btn">← 전국 지도로 돌아가기</button>
+
+  <div id="top-bar">
+    <h1 id="title">동해안 바다 일출 시뮬레이터</h1>
+    <p id="subtitle">지도 데이터를 불러오는 중...</p>
+  </div>
+
+  <div id="tooltip"></div>
+
+  <!-- 1단계: 전국 일러스트 SVG -->
+  <svg id="map-svg"></svg>
+
+  <!-- 오른쪽 지자체 버튼 목록 -->
+  <div id="region-panel">
+    <h2>동해안 지역 선택</h2>
+    <div id="region-btn-list"></div>
+  </div>
+
+  <!-- 2단계: 실제 위성지도 컨테이너 -->
+  <div id="leaflet-map"></div>
+
+  <div id="slider-panel">
+    <div class="date-row">
+      <select id="monthSelect" class="date-select"></select>
+      <span style="font-size:14px; font-weight:600; color:#1e293b;">월</span>
+      <select id="daySelect" class="date-select"></select>
+      <span style="font-size:14px; font-weight:600; color:#1e293b;">일</span>
+      <span id="azimuth-display">(일출 방위각 약 117.5°)</span>
+    </div>
+    <input type="range" id="dateSlider" min="1" max="365" value="1" />
+    <div class="bottom-meta">
+      <div class="legend">
+        <span><span class="dot" style="background:#22c55e;"></span>바다 일출 O</span>
+        <span><span class="dot" style="background:#ef4444;"></span>육지 가림 X</span>
+      </div>
+      <label class="toggle-ray">
+        <input type="checkbox" id="showRaysCheckbox" checked />
+        일출 방향선 표시
+      </label>
+    </div>
+  </div>
+
+  <script>
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const svgEl = document.getElementById('map-svg');
+    const svg = d3.select('#map-svg').attr('viewBox', [0, 0, width, height]);
+    const g = svg.append('g');
+
+    const regionPanel = document.getElementById('region-panel');
+    const regionBtnList = document.getElementById('region-btn-list');
+    const leafletDiv = document.getElementById('leaflet-map');
+    const tooltip = document.getElementById('tooltip');
+    const titleEl = document.getElementById('title');
+    const subtitleEl = document.getElementById('subtitle');
+    const backBtn = document.getElementById('back-btn');
+    const sliderPanel = document.getElementById('slider-panel');
+    const dateSlider = document.getElementById('dateSlider');
+    const monthSelect = document.getElementById('monthSelect');
+    const daySelect = document.getElementById('daySelect');
+    const azimuthDisplay = document.getElementById('azimuth-display');
+    const showRaysCheckbox = document.getElementById('showRaysCheckbox');
+
+    const GEO_FILE = 'skorea-municipalities-2018-geo.json';
+    const SUNRISE_FILE = 'sunrise_data.json';
+    const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+    const REGION_GROUPS = [
+      { id: 'goseong',    label: '고성군' },
+      { id: 'sokcho',     label: '속초시' },
+      { id: 'yangyang',   label: '양양군' },
+      { id: 'gangneung',  label: '강릉시' },
+      { id: 'donghae',    label: '동해시' },
+      { id: 'samcheok',   label: '삼척시' },
+      { id: 'uljin',      label: '울진군' },
+      { id: 'yeongdeok',  label: '영덕군' },
+      { id: 'pohang',     label: '포항시' },
+      { id: 'gyeongju',   label: '경주시' },
+      { id: 'ulsan',      label: '울산광역시' },
+      { id: 'busan_east', label: '부산광역시 (기장·해운대·수영)' }
+    ];
+
+    // 지역별 주요 해수욕장 좌표 데이터
+    const BEACHES = [
+      // 고성군
+      { group: 'goseong', name: '고성통일전망타워', lat: 38.58674, lng: 128.37492 },
+      { group: 'goseong', name: '명파해수욕장', lat: 38.54306, lng: 128.40618 },
+      { group: 'goseong', name: '마차진해수욕장', lat: 38.51045, lng: 128.42111 },
+      { group: 'goseong', name: '초도해수욕장', lat: 38.49076, lng: 128.43045 },
+      { group: 'goseong', name: '화진포해수욕장', lat: 38.47889, lng: 128.43862 },
+      { group: 'goseong', name: '거진해수욕장', lat: 38.44288, lng: 128.45526 },
+      { group: 'goseong', name: '반암해수욕장', lat: 38.42127, lng: 128.46351 },
+      { group: 'goseong', name: '동호리해변', lat: 38.38564, lng: 128.49496 },
+      { group: 'goseong', name: '가진해수욕장', lat: 38.37340, lng: 128.50904 },
+      { group: 'goseong', name: '공현진2리해수욕장', lat: 38.35665, lng: 128.50993 },
+      { group: 'goseong', name: '공현진1리해수욕장', lat: 38.35172, lng: 128.51130 },
+      { group: 'goseong', name: '송지호해수욕장', lat: 38.33079, lng: 128.52763 },
+      { group: 'goseong', name: '봉수대해수욕장', lat: 38.32401, lng: 128.52724 },
+      { group: 'goseong', name: '삼포해수욕장', lat: 38.31317, lng: 128.53710 },
+      { group: 'goseong', name: '자작도해수욕장', lat: 38.30815, lng: 128.54247 },
+      { group: 'goseong', name: '백도해수욕장', lat: 38.30108, lng: 128.54638 },
+      { group: 'goseong', name: '교암리해수욕장', lat: 38.29226, lng: 128.54693 },
+      { group: 'goseong', name: '아야진해수욕장', lat: 38.27597, lng: 128.55307 },
+      { group: 'goseong', name: '청간해변', lat: 38.26814, lng: 128.55652 },
+      { group: 'goseong', name: '청간정', lat: 38.26447, lng: 128.55835 },
+      { group: 'goseong', name: '천진해수욕장', lat: 38.25990, lng: 128.56042 },
+      { group: 'goseong', name: '봉포해수욕장', lat: 38.25284, lng: 128.56590 },
+      { group: 'goseong', name: '켄싱턴해변', lat: 38.24391, lng: 128.57190 },
+      // 속초시
+      { group: 'sokcho', name: '장사항', lat: 38.22656, lng: 128.58848 },
+      { group: 'sokcho', name: '등대해수욕장', lat: 38.21740, lng: 128.59496 },
+      { group: 'sokcho', name: '영금정', lat: 38.21185, lng: 128.60155 },
+      { group: 'sokcho', name: '간이해수욕장', lat: 38.20398, lng: 128.59475 },
+      { group: 'sokcho', name: '청호해수욕장', lat: 38.20008, lng: 128.59589 },
+      { group: 'sokcho', name: '속초해수욕장', lat: 38.19073, lng: 128.60340 },
+      { group: 'sokcho', name: '설악해맞이공원', lat: 38.16317, lng: 128.60852 },
+      // 양양군
+      { group: 'yangyang', name: '물치해수욕장', lat: 38.15411, lng: 128.60869 },
+      { group: 'yangyang', name: '정암해수욕장', lat: 38.13846, lng: 128.61607 },
+      { group: 'yangyang', name: '설악해수욕장', lat: 38.12963, lng: 128.62297 },
+      { group: 'yangyang', name: '낙산사', lat: 38.12649, lng: 128.62846 },
+      { group: 'yangyang', name: '낙산해수욕장', lat: 38.11760, lng: 128.63346 },
+      { group: 'yangyang', name: '송전해수욕장', lat: 38.09293, lng: 128.66017 },
+      { group: 'yangyang', name: '동호해변', lat: 38.05834, lng: 128.68250 },
+      { group: 'yangyang', name: '중광정해수욕장', lat: 38.02759, lng: 128.71818 },
+      { group: 'yangyang', name: '하조대해수욕장', lat: 38.02600, lng: 128.72047 },
+      { group: 'yangyang', name: '하조대', lat: 38.02130, lng: 128.73534 },
+      { group: 'yangyang', name: '기사문해변', lat: 38.00568, lng: 128.73124 },
+      { group: 'yangyang', name: '잔교리해변', lat: 37.99297, lng: 128.74318 },
+      { group: 'yangyang', name: '북분리해수욕장', lat: 37.98929, lng: 128.74825 },
+      { group: 'yangyang', name: '동산해수욕장', lat: 37.98262, lng: 128.75582 },
+      { group: 'yangyang', name: '동산항해수욕장', lat: 37.97777, lng: 128.75975 },
+      { group: 'yangyang', name: '죽도해수욕장', lat: 37.97264, lng: 128.76054 },
+      { group: 'yangyang', name: '인구해수욕장', lat: 37.96878, lng: 128.76251 },
+      { group: 'yangyang', name: '갯마을해수욕장', lat: 37.94913, lng: 128.77860 },
+      { group: 'yangyang', name: '남애1리해수욕장', lat: 37.93452, lng: 128.78905 },
+      { group: 'yangyang', name: '원포리해변', lat: 37.93062, lng: 128.79258 },
+      { group: 'yangyang', name: '지경리해수욕장', lat: 37.92395, lng: 128.80069 },
+      // 강릉시
+      { group: 'gangneung', name: '주문진해수욕장', lat: 37.9094, lng: 128.8211 },
+      { group: 'gangneung', name: '경포해수욕장', lat: 37.8056, lng: 128.9078 },
+      { group: 'gangneung', name: '안목해변', lat: 37.7728, lng: 128.9481 },
+      { group: 'gangneung', name: '정동진해변', lat: 37.6908, lng: 129.0342 },
+      // 동해시
+      { group: 'donghae', name: '망상해수욕장', lat: 37.5931, lng: 129.0911 },
+      { group: 'donghae', name: '추암해변', lat: 37.4781, lng: 129.1597 },
+      // 삼척시
+      { group: 'samcheok', name: '삼척해수욕장', lat: 37.4694, lng: 129.1706 },
+      { group: 'samcheok', name: '맹방해수욕장', lat: 37.3925, lng: 129.2286 },
+      // 울진군
+      { group: 'uljin', name: '망양정해수욕장', lat: 36.9686, lng: 129.4067 },
+      { group: 'uljin', name: '후포해수욕장', lat: 36.6836, lng: 129.4519 },
+      // 영덕군
+      { group: 'yeongdeok', name: '고래불해수욕장', lat: 36.5975, lng: 129.4106 },
+      { group: 'yeongdeok', name: '장사해수욕장', lat: 36.2806, lng: 129.3736 },
+      // 포항시
+      { group: 'pohang', name: '영일대해수욕장', lat: 36.0564, lng: 129.3775 },
+      { group: 'pohang', name: '구룡포해수욕장', lat: 35.9969, lng: 129.5561 },
+      { group: 'pohang', name: '호미곶해맞이광장', lat: 36.0769, lng: 129.5681 },
+      // 경주시
+      { group: 'gyeongju', name: '오류고아라해변', lat: 35.8164, lng: 129.5142 },
+      { group: 'gyeongju', name: '나정고운모래해변', lat: 35.7886, lng: 129.4864 },
+      // 울산광역시
+      { group: 'ulsan', name: '일산해수욕장', lat: 35.4975, lng: 129.4314 },
+      { group: 'ulsan', name: '진하해수욕장', lat: 35.3831, lng: 129.3469 },
+      // 부산광역시 (기장·해운대·수영)
+      { group: 'busan_east', name: '일광해수욕장', lat: 35.2597, lng: 129.2339 },
+      { group: 'busan_east', name: '송정해수욕장', lat: 35.1786, lng: 129.2000 },
+      { group: 'busan_east', name: '해운대해수욕장', lat: 35.1587, lng: 129.1604 },
+      { group: 'busan_east', name: '광안리해수욕장', lat: 35.1532, lng: 129.1186 }
+    ];
+
+    function getGroupId(feature) {
+      const name = feature.properties.name;
+      const code = String(feature.properties.code);
+
+      if (code.startsWith('32')) {
+        if (name === '고성군') return 'goseong';
+        if (name === '속초시') return 'sokcho';
+        if (name === '양양군') return 'yangyang';
+        if (name === '강릉시') return 'gangneung';
+        if (name === '동해시') return 'donghae';
+        if (name === '삼척시') return 'samcheok';
+      }
+      if (code.startsWith('37')) {
+        if (name === '울진군') return 'uljin';
+        if (name === '영덕군') return 'yeongdeok';
+        if (name === '포항시남구' || name === '포항시북구') return 'pohang';
+        if (name === '경주시') return 'gyeongju';
+      }
+      if (code.startsWith('26')) {
+        return 'ulsan';
+      }
+      if (code.startsWith('21')) {
+        if (['기장군', '해운대구', '수영구'].includes(name)) return 'busan_east';
+      }
+      return null;
+    }
+
+    function getGroupLabel(groupId) {
+      const found = REGION_GROUPS.find(r => r.id === groupId);
+      return found ? found.label : '';
+    }
+
+    // --- 월/일 드롭다운 <-> dayOfYear(1~365) 변환 함수 ---
+    function initMonthDropdown() {
+      monthSelect.innerHTML = '';
+      for (let m = 1; m <= 12; m++) {
+        const opt = document.createElement('option');
+        opt.value = m;
+        opt.innerText = m;
+        monthSelect.appendChild(opt);
+      }
+      updateDayDropdownOptions(1, 1);
+    }
+
+    function updateDayDropdownOptions(month, selectedDay) {
+      const maxDay = DAYS_IN_MONTH[month - 1];
+      daySelect.innerHTML = '';
+      for (let d = 1; d <= maxDay; d++) {
+        const opt = document.createElement('option');
+        opt.value = d;
+        opt.innerText = d;
+        daySelect.appendChild(opt);
+      }
+      daySelect.value = Math.min(selectedDay, maxDay);
+    }
+
+    function monthDayToDayOfYear(month, day) {
+      let total = day;
+      for (let i = 0; i < month - 1; i++) {
+        total += DAYS_IN_MONTH[i];
+      }
+      return total;
+    }
+
+    function dayOfYearToMonthDay(dayOfYear) {
+      let rem = dayOfYear;
+      for (let m = 0; m < 12; m++) {
+        if (rem <= DAYS_IN_MONTH[m]) {
+          return { month: m + 1, day: rem };
+        }
+        rem -= DAYS_IN_MONTH[m];
+      }
+      return { month: 12, day: 31 };
+    }
+
+    function syncDropdownFromSlider(dayOfYear) {
+      const { month, day } = dayOfYearToMonthDay(dayOfYear);
+      monthSelect.value = month;
+      updateDayDropdownOptions(month, day);
+    }
+
+    let geoData = null;
+    let sunriseData = null;
+    let selectedGroupId = null;
+    let selectedFeatures = [];
+    let leafletMap = null;
+    let boundaryLayer = null;
+    let coastLayerGroup = null;
+    let rayLayerGroup = null;
+    let beachLayerGroup = null;
+    let currentCoastLines = [];
+    let currentRayPoints = [];
+
+    function setGroupHover(groupId, isHovered) {
+      g.selectAll(`path[data-group="${groupId}"]`).classed('hovered', isHovered);
+      const btn = regionBtnList.querySelector(`button[data-group="${groupId}"]`);
+      if (btn) btn.classList.toggle('hovered', isHovered);
+    }
+
+    function getSunriseAzimuth(dayOfYear, lat = 37.8) {
+      const decl = -23.44 * (Math.PI / 180) * Math.cos((2 * Math.PI / 365) * (dayOfYear + 10));
+      const cosAz = Math.max(-1, Math.min(1, Math.sin(decl) / Math.cos(lat * Math.PI / 180)));
+      return Math.acos(cosAz) * (180 / Math.PI);
+    }
+
+    function buildRegionButtons() {
+      regionBtnList.innerHTML = '';
+      REGION_GROUPS.forEach(group => {
+        const btn = document.createElement('button');
+        btn.className = 'region-btn';
+        btn.dataset.group = group.id;
+        btn.innerText = group.label;
+
+        btn.addEventListener('mouseenter', () => setGroupHover(group.id, true));
+        btn.addEventListener('mouseleave', () => setGroupHover(group.id, false));
+        btn.addEventListener('click', () => {
+          setGroupHover(group.id, false);
+          renderDetail(group.id);
+        });
+
+        regionBtnList.appendChild(btn);
+      });
+    }
+
+    function renderOverview() {
+      selectedGroupId = null;
+      selectedFeatures = [];
+      svgEl.style.display = 'block';
+      regionPanel.style.display = 'block';
+      leafletDiv.style.display = 'none';
+      backBtn.style.display = 'none';
+      sliderPanel.style.display = 'none';
+
+      titleEl.innerText = '동해안 바다 일출 시뮬레이터';
+      subtitleEl.innerText = '지도 또는 오른쪽 목록에서 지역을 선택하세요';
+
+      const projection = d3.geoMercator().fitExtent([[40, 80], [width - 250, height - 40]], geoData);
+      const path = d3.geoPath().projection(projection);
+
+      g.selectAll('*').remove();
+
+      g.selectAll('path')
+        .data(geoData.features)
+        .join('path')
+        .attr('d', path)
+        .attr('data-group', d => getGroupId(d) || '')
+        .attr('class', d => getGroupId(d) ? 'municipality east-coast' : 'municipality')
+        .on('mouseover', function(event, d) {
+          const gid = getGroupId(d);
+          if (!gid) return;
+          setGroupHover(gid, true);
+          tooltip.style.display = 'block';
+          tooltip.innerText = getGroupLabel(gid);
+        })
+        .on('mousemove', function(event) {
+          tooltip.style.left = (event.pageX + 14) + 'px';
+          tooltip.style.top = (event.pageY - 10) + 'px';
+        })
+        .on('mouseout', function(event, d) {
+          const gid = getGroupId(d);
+          if (!gid) return;
+          setGroupHover(gid, false);
+          tooltip.style.display = 'none';
+        })
+        .on('click', function(event, d) {
+          const gid = getGroupId(d);
+          if (!gid) return;
+          tooltip.style.display = 'none';
+          setGroupHover(gid, false);
+          renderDetail(gid);
+        });
+    }
+
+    function renderDetail(groupId) {
+      selectedGroupId = groupId;
+      selectedFeatures = geoData.features.filter(f => getGroupId(f) === groupId);
+      if (selectedFeatures.length === 0) return;
+
+      const label = getGroupLabel(groupId);
+      const groupCollection = {
+        type: 'FeatureCollection',
+        features: selectedFeatures
+      };
+
+      svgEl.style.display = 'none';
+      regionPanel.style.display = 'none';
+      leafletDiv.style.display = 'block';
+      backBtn.style.display = 'inline-block';
+      sliderPanel.style.display = 'block';
+
+      titleEl.innerText = `${label}에서 바다 일출을 보려면...`;
+      subtitleEl.innerText = '날짜를 선택해 해안선별 바다 일출 여부와 일출 방향선을 확인하세요';
+
+      if (!leafletMap) {
+        leafletMap = L.map('leaflet-map', {
+          zoomControl: false,
+          maxBoundsViscosity: 1.0
+        });
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+          attribution: 'Tiles &copy; Esri',
+          maxZoom: 18
+        }).addTo(leafletMap);
+        coastLayerGroup = L.layerGroup().addTo(leafletMap);
+        rayLayerGroup = L.layerGroup().addTo(leafletMap);
+        beachLayerGroup = L.layerGroup().addTo(leafletMap);
+
+        // 확대/축소 및 드래그가 끝날 때마다 현재 축척에 맞춰 방향선 다시 그리기
+        leafletMap.on('moveend zoomend', () => {
+          if (selectedGroupId) {
+            drawSunRays(Number(dateSlider.value));
+          }
+        });
+      } else {
+        leafletMap.invalidateSize();
+      }
+
+      if (boundaryLayer) leafletMap.removeLayer(boundaryLayer);
+      boundaryLayer = L.geoJSON(groupCollection, {
+        style: {
+          color: '#fbbf24',
+          weight: 1.5,
+          fillOpacity: 0.03,
+          dashArray: '4, 4'
+        }
+      }).addTo(leafletMap);
+
+      coastLayerGroup.clearLayers();
+      rayLayerGroup.clearLayers();
+      currentCoastLines = [];
+      currentRayPoints = [];
+
+      // 해당 지역의 해수욕장 이름표 표시
+      beachLayerGroup.clearLayers();
+      BEACHES.filter(b => b.group === groupId).forEach(b => {
+        L.circleMarker([b.lat, b.lng], {
+          radius: 3,
+          color: '#ffffff',
+          weight: 1,
+          fillColor: '#f59e0b',
+          fillOpacity: 1,
+          interactive: false
+        }).addTo(beachLayerGroup);
+
+        L.marker([b.lat, b.lng], {
+          opacity: 0,
+          interactive: false
+        })
+          .bindTooltip(b.name, {
+            permanent: true,
+            direction: 'left',
+            offset: [-6, 0],
+            className: 'beach-label'
+        })
+          .addTo(beachLayerGroup);
+      });
+
+      const segments = (sunriseData && sunriseData[groupId]) ? sunriseData[groupId] : [];
+      const dayIdx = Number(dateSlider.value) - 1;
+
+      segments.forEach((seg) => {
+        const isVisible = seg.v[dayIdx] === '1';
+        const line = L.polyline(seg.p, {
+          color: isVisible ? '#22c55e' : '#ef4444',
+          weight: 6,
+          opacity: 0.9,
+          lineCap: 'round'
+        }).addTo(coastLayerGroup);
+        currentCoastLines.push({ line, v: seg.v });
+
+        // 모든 해안선 조각의 중점을 후보로 저장 (화면 픽셀 거리로 나중에 골라냄)
+        const midLat = (seg.p[0][0] + seg.p[1][0]) / 2;
+        const midLng = (seg.p[0][1] + seg.p[1][1]) / 2;
+        currentRayPoints.push({ lat: midLat, lng: midLng, v: seg.v });
+      });
+
+      const bounds = boundaryLayer.getBounds();
+      const paddedBounds = bounds.pad(0.15);
+
+      leafletMap.setMaxBounds(null);
+      leafletMap.setMinZoom(1);
+      leafletMap.fitBounds(bounds, { padding: [50, 50] });
+
+      const fittedZoom = leafletMap.getBoundsZoom(paddedBounds);
+      leafletMap.setMinZoom(fittedZoom);
+      leafletMap.setMaxBounds(paddedBounds);
+
+      syncDropdownFromSlider(Number(dateSlider.value));
+      updateSliderDisplay(Number(dateSlider.value), groupCollection);
+    }
+
+    // 현재 화면(뷰포트) 안에서 일정한 픽셀 간격(MIN_PIXEL_GAP)으로 지점을 골라 태양 방향선 그리기
+    function drawSunRays(dayOfYear) {
+      rayLayerGroup.clearLayers();
+      if (!showRaysCheckbox.checked || !leafletMap) return;
+
+      const MIN_PIXEL_GAP = 90; // 숫자를 줄이면 더 촘촘, 늘리면 더 성김 (단위: px)
+      const dayIdx = dayOfYear - 1;
+      const viewBounds = leafletMap.getBounds().pad(0.05);
+      const placedPixels = [];
+
+      const zoom = leafletMap.getZoom();
+      const rayLengthKm = Math.max(2, 40 * Math.pow(0.5, zoom - 9));
+
+      for (let i = 0; i < currentRayPoints.length; i++) {
+        const pt = currentRayPoints[i];
+        const latlng = L.latLng(pt.lat, pt.lng);
+
+        if (!viewBounds.contains(latlng)) continue;
+
+        const screenPt = leafletMap.latLngToContainerPoint(latlng);
+
+        let tooClose = false;
+        for (let j = 0; j < placedPixels.length; j++) {
+          const prev = placedPixels[j];
+          const dx = screenPt.x - prev.x;
+          const dy = screenPt.y - prev.y;
+          if (dx * dx + dy * dy < MIN_PIXEL_GAP * MIN_PIXEL_GAP) {
+            tooClose = true;
+            break;
+          }
+        }
+        if (tooClose) continue;
+
+        placedPixels.push(screenPt);
+
+        const azDeg = getSunriseAzimuth(dayOfYear, pt.lat);
+        const azRad = azDeg * (Math.PI / 180);
+        const endLat = pt.lat + (rayLengthKm * Math.cos(azRad)) / 111.0;
+        const endLng = pt.lng + (rayLengthKm * Math.sin(azRad)) / (111.0 * Math.cos(pt.lat * Math.PI / 180));
+        const isVisible = pt.v[dayIdx] === '1';
+
+        L.polyline([[pt.lat, pt.lng], [endLat, endLng]], {
+          color: isVisible ? '#86efac' : '#fca5a5',
+          weight: 2,
+          opacity: 0.8,
+          dashArray: '5, 6',
+          interactive: false
+        }).addTo(rayLayerGroup);
+
+        L.circleMarker([pt.lat, pt.lng], {
+          radius: 3.5,
+          color: '#ffffff',
+          weight: 1,
+          fillColor: isVisible ? '#22c55e' : '#ef4444',
+          fillOpacity: 1,
+          interactive: false
+        }).addTo(rayLayerGroup);
+      }
+    }
+
+    function updateSliderDisplay(dayOfYear, featureOrCollection) {
+      const centroid = d3.geoCentroid(featureOrCollection);
+      const lat = centroid[1];
+      const az = getSunriseAzimuth(dayOfYear, lat);
+      azimuthDisplay.innerText = `(일출 방위각 약 ${az.toFixed(1)}°)`;
+
+      const dayIdx = dayOfYear - 1;
+      for (let i = 0; i < currentCoastLines.length; i++) {
+        const item = currentCoastLines[i];
+        const isVisible = item.v[dayIdx] === '1';
+        item.line.setStyle({ color: isVisible ? '#22c55e' : '#ef4444' });
+      }
+
+      drawSunRays(dayOfYear);
+    }
+
+    function applyDayChange(dayOfYear) {
+      dateSlider.value = dayOfYear;
+      if (selectedGroupId && selectedFeatures.length > 0) {
+        updateSliderDisplay(dayOfYear, {
+          type: 'FeatureCollection',
+          features: selectedFeatures
+        });
+      }
+    }
+
+    // 초기화
+    initMonthDropdown();
+
+    Promise.all([
+      fetch(GEO_FILE).then(res => {
+        if (!res.ok) throw new Error(`${GEO_FILE} 파일을 찾을 수 없습니다.`);
+        return res.json();
+      }),
+      fetch(SUNRISE_FILE).then(res => {
+        if (!res.ok) throw new Error(`${SUNRISE_FILE} 파일을 찾을 수 없습니다.`);
+        return res.json();
+      })
+    ])
+      .then(([geo, sunrise]) => {
+        geoData = geo;
+        sunriseData = sunrise;
+        buildRegionButtons();
+        renderOverview();
+      })
+      .catch(err => {
+        subtitleEl.innerText = `오류: ${err.message}`;
+        subtitleEl.style.color = '#ef4444';
+      });
+
+    backBtn.addEventListener('click', renderOverview);
+
+    dateSlider.addEventListener('input', (e) => {
+      const val = Number(e.target.value);
+      syncDropdownFromSlider(val);
+      applyDayChange(val);
+    });
+
+    monthSelect.addEventListener('change', () => {
+      const m = Number(monthSelect.value);
+      const prevDay = Number(daySelect.value);
+      updateDayDropdownOptions(m, prevDay);
+      const d = Number(daySelect.value);
+      applyDayChange(monthDayToDayOfYear(m, d));
+    });
+
+    daySelect.addEventListener('change', () => {
+      const m = Number(monthSelect.value);
+      const d = Number(daySelect.value);
+      applyDayChange(monthDayToDayOfYear(m, d));
+    });
+
+    showRaysCheckbox.addEventListener('change', () => {
+      if (selectedGroupId) drawSunRays(Number(dateSlider.value));
+    });
+  </script>
+</body>
+</html>
